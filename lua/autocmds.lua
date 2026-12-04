@@ -348,58 +348,44 @@ autocmd("CursorHold", {
     command = "silent! wa",
 })
 
--- When entering a buffer whose file has been deleted on disk, wipe it and
--- switch to the next existing file buffer. This prevents auto-save errors
--- on stale buffers.
-autocmd({ "BufReadPost", "BufWritePost" }, {
-    pattern = "*",
+-- When entering a buffer whose file has been deleted on disk, show the next
+-- buffer instead and wipe the stale one. `file_on_disk` tells deleted files
+-- apart from new files that simply haven't been saved yet.
+local function remember_file_on_disk(buf)
+    if vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf)) then
+        vim.b[buf].file_on_disk = true
+    end
+end
+
+-- Buffers from the command line (`nvim a b c`) exist before this file runs
+for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    remember_file_on_disk(buf)
+end
+
+autocmd({ "BufAdd", "BufWritePost" }, {
     callback = function(args)
-        vim.b[args.buf].file_on_disk = true
+        remember_file_on_disk(args.buf)
     end,
 })
 
 autocmd("BufEnter", {
-    pattern = "*",
     callback = function(args)
-        local bufnr = args.buf
+        local buf = args.buf
+        if vim.bo[buf].buftype ~= "" or vim.bo[buf].modified or not vim.b[buf].file_on_disk then return end
+        if vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf)) then return end
 
-        -- Only regular file buffers (skip terminal, NvimTree, etc.)
-        if vim.bo[bufnr].buftype ~= "" then return end
-        -- Only buffers that were previously backed by a real file on disk
-        if not vim.b[bufnr].file_on_disk then return end
-
-        local name = vim.api.nvim_buf_get_name(bufnr)
-        if name == "" or vim.fn.filereadable(name) == 1 then return end
-
-        -- File has been deleted externally. Forward to the next valid file
-        -- buffer, then wipe this one. Deferred to avoid running during the
-        -- BufEnter dispatch itself.
+        -- Buffers can't be wiped while they are being entered
         vim.schedule(function()
-            if not vim.api.nvim_buf_is_valid(bufnr) then return end
-            if vim.api.nvim_get_current_buf() ~= bufnr then
-                vim.cmd("silent! bwipeout! " .. bufnr)
-                return
-            end
-
-            local next_buf
-            for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-                if buf ~= bufnr
-                    and vim.api.nvim_buf_is_valid(buf)
-                    and vim.bo[buf].buflisted
-                    and vim.bo[buf].buftype == ""
-                then
-                    local bufname = vim.api.nvim_buf_get_name(buf)
-                    if bufname ~= "" and vim.fn.filereadable(bufname) == 1 then
-                        next_buf = buf
-                        break
+            if not vim.api.nvim_buf_is_valid(buf) then return end
+            for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+                vim.api.nvim_win_call(win, function()
+                    vim.cmd("silent! bnext")
+                    if vim.api.nvim_get_current_buf() == buf then
+                        vim.cmd("enew")
                     end
-                end
+                end)
             end
-
-            if next_buf then
-                vim.api.nvim_set_current_buf(next_buf)
-            end
-            vim.cmd("silent! bwipeout! " .. bufnr)
+            vim.cmd("silent! bwipeout! " .. buf)
         end)
     end,
 })
