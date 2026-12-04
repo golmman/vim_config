@@ -1,107 +1,49 @@
--- LSP configuration
+-- Server defaults come from nvim-lspconfig; only overrides are listed here.
+-- Keymaps: see the LSP section in keymaps.lua.
 
--- LSP capabilities
-local capabilities = vim.lsp.protocol.make_client_capabilities()
-
--- Global LSP setup
-vim.lsp.log.set_level(vim.lsp.log.levels.WARN)
-
--- Diagnostic signs
-local signs = {
-    Error = "✖",
-    Warn = "⚠",
-    Hint = "💡",
-    Info = "ℹ",
-}
-for type, icon in pairs(signs) do
-    local hl = "DiagnosticSign" .. type
-    vim.fn.sign_define(hl, { text = icon, texthl = hl, numhl = hl })
-end
-
--- Configure LSP servers using vim.lsp.config (Neovim 0.11+)
--- TypeScript/JavaScript (ts_ls handles both)
-vim.lsp.config["ts_ls"] = {
-    capabilities = capabilities,
-    init_options = {
-        preferences = {
-            importModuleSpecifierPreference = "non-relative",
-            disableSuggestions = false,
-            includeInlayParameterNameHints = "all",
-            includeInlayFunctionParameterTypeHints = true,
-            includeInlayVariableTypeHints = true,
-            includeInlayPropertyDeclarationTypeHints = true,
-            includeInlayFunctionLikeReturnTypeHints = true,
-            includeInlayEnumMemberNameHints = true,
+vim.diagnostic.config({
+    signs = {
+        text = {
+            [vim.diagnostic.severity.ERROR] = "✖",
+            [vim.diagnostic.severity.WARN] = "⚠",
+            [vim.diagnostic.severity.INFO] = "ℹ",
+            [vim.diagnostic.severity.HINT] = "💡",
         },
     },
-}
-vim.lsp.enable("ts_ls")
+    -- Show the diagnostic in a float after jumping with [d / ]d
+    jump = {
+        on_jump = function(diagnostic, bufnr)
+            if diagnostic then
+                vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+            end
+        end,
+    },
+})
 
--- Svelte
-vim.lsp.config["svelte"] = {
-    capabilities = capabilities,
-}
-vim.lsp.enable("svelte")
+vim.lsp.config("ts_ls", {
+    init_options = {
+        preferences = { importModuleSpecifierPreference = "non-relative" },
+    },
+})
 
--- Scala Metals
-vim.lsp.config["metals"] = {
-    capabilities = capabilities,
-    cmd = { "metals" },
-    filetypes = { "scala", "sbt" },
-}
-vim.lsp.enable("metals")
-
--- Rust
-vim.lsp.config["rust_analyzer"] = {
-    capabilities = capabilities,
+vim.lsp.config("rust_analyzer", {
     settings = {
         ["rust-analyzer"] = {
-            diagnostics = {
-                enable = true,
-            },
-            checkOnSave = {
-                command = "clippy",
-            },
-            inlayHints = {
-                enable = true,
-                parameterHints = {
-                    enable = true,
-                },
-                typeHints = {
-                    enable = true,
-                },
-            },
+            check = { command = "clippy" },
         },
     },
-}
-vim.lsp.enable("rust_analyzer")
+})
 
--- Python
-vim.lsp.config["pyright"] = {
-    capabilities = capabilities,
+vim.lsp.config("pyright", {
     settings = {
-        python = {
-            analysis = {
-                typeCheckingMode = "off",
-                autoImportCompletions = true,
-            },
-        },
+        python = { analysis = { typeCheckingMode = "off" } },
     },
-}
-vim.lsp.enable("pyright")
+})
 
--- Go
-vim.lsp.config["gopls"] = {
-    capabilities = capabilities,
+vim.lsp.config("gopls", {
     settings = {
-        gopls = {
-            analyses = {
-                unusedparams = true,
-            },
-            staticcheck = true,
-            gofumpt = true,
-            usePlaceholders = true,
-        },
+        gopls = { staticcheck = true, gofumpt = true, usePlaceholders = true },
     },
-}
-vim.lsp.enable("gopls")
+})
+
+vim.lsp.enable({ "ts_ls", "svelte", "metals", "rust_analyzer", "pyright", "gopls" })

@@ -1,134 +1,28 @@
--- Enhanced autocmds for better development experience
-
-local augroup = vim.api.nvim_create_augroup
 local autocmd = vim.api.nvim_create_autocmd
 
--- Disable terminal alternate-scroll mode (DECSET 1007) when the builtin TUI
--- attaches. This stops the terminal from translating the scroll wheel into
--- <Up>/<Down> key events while Neovim is running, so `mouse=""` fully disables
--- the mouse. Re-enable on TUI detach for other programs like less/man.
-local tui_chans = {}
-local function set_alternate_scroll(enable)
-    io.stdout:write(enable and "\x1b[?1007h" or "\x1b[?1007l")
-    io.stdout:flush()
-end
-
-local function maybe_disable_tui(info)
-    if info and info.id and info.client and info.client.name == "nvim-tui" and not tui_chans[info.id] then
-        tui_chans[info.id] = true
-        set_alternate_scroll(false)
-    end
-end
-
-local mouse_group = augroup("DisableAlternateScroll", { clear = true })
-autocmd("UIEnter", {
-    group = mouse_group,
-    callback = function()
-        maybe_disable_tui(vim.api.nvim_get_chan_info(vim.v.event.chan))
-    end,
-})
-autocmd("ChanInfo", {
-    group = mouse_group,
-    callback = function()
-        maybe_disable_tui(vim.v.event.info)
-    end,
-})
-autocmd("UILeave", {
-    group = mouse_group,
-    callback = function()
-        local chan = vim.v.event.chan
-        if tui_chans[chan] then
-            tui_chans[chan] = nil
-            set_alternate_scroll(true)
-        end
-    end,
+-- Filetypes
+vim.filetype.add({
+    extension = { vue = "html" },
+    pattern = { [".*%."] = "sh" }, -- file names ending with a dot
 })
 
--- File type specific indentation
 autocmd("FileType", {
-    pattern = { "javascript", "json", "markdown", "typescript", "typescriptreact", "typescript.tsx", "vim", "lua", "bash", "zsh", "yaml", "yml", "terraform", "hcl", "sql" },
+    pattern = {
+        "bash", "hcl", "javascript", "json", "lua", "markdown", "sql",
+        "terraform", "typescript", "typescriptreact", "vim", "yaml", "zsh",
+    },
     callback = function()
         vim.opt_local.shiftwidth = 2
         vim.opt_local.softtabstop = 2
-        vim.opt_local.expandtab = true
     end,
 })
 
 autocmd("FileType", {
-    pattern = { "python", "rust", "go" },
     callback = function()
-        vim.opt_local.shiftwidth = 4
-        vim.opt_local.softtabstop = 4
-        vim.opt_local.expandtab = true
+        vim.opt_local.formatoptions:remove({ "c", "o" }) -- no auto comment leaders
     end,
 })
 
--- File type detection
-autocmd("BufEnter", {
-    pattern = "*",
-    callback = function()
-        if vim.bo.filetype == "" then
-            vim.bo.filetype = "unknown"
-        end
-    end,
-})
-
-autocmd("TermOpen", {
-    pattern = "*",
-    callback = function()
-        vim.bo.filetype = "terminal"
-    end,
-})
-
-autocmd({ "BufNewFile", "BufRead" }, {
-    pattern = "*.vue",
-    callback = function()
-        vim.bo.filetype = "html"
-    end,
-})
-
-autocmd({ "BufNewFile", "BufRead" }, {
-    pattern = "*.",
-    callback = function()
-        vim.bo.filetype = "sh"
-    end,
-})
-
-autocmd({ "BufNewFile", "BufRead" }, {
-    pattern = "*.tf",
-    callback = function()
-        vim.bo.filetype = "hcl"
-    end,
-})
-
-autocmd({ "BufNewFile", "BufRead" }, {
-    pattern = "*.graphql",
-    callback = function()
-        vim.bo.filetype = "graphql"
-    end,
-})
-
--- Prevent automatic comments
-autocmd("FileType", {
-    pattern = "*",
-    callback = function()
-        vim.opt_local.formatoptions:remove({ "c", "o" })
-    end,
-})
-
--- Hide terminal and NvimTree buffers from tabline
-autocmd({ "TermOpen", "BufEnter" }, {
-    pattern = "*",
-    callback = function()
-        local buftype = vim.bo.buftype
-        local filetype = vim.bo.filetype
-        if buftype == "terminal" or filetype == "NvimTree" then
-            vim.bo.buflisted = false
-        end
-    end,
-})
-
--- Filetype autocommands
 autocmd("FileType", {
     pattern = "help",
     callback = function()
@@ -136,217 +30,88 @@ autocmd("FileType", {
     end,
 })
 
-autocmd("FileType", {
-    pattern = "man",
+-- Keep terminals out of the buffer list (and therefore out of the tabline)
+autocmd("TermOpen", {
     callback = function()
-        vim.opt_local.number = false
+        vim.bo.buflisted = false
     end,
 })
 
-autocmd("FileType", {
-    pattern = { "gitcommit", "gitrebase" },
-    callback = function()
-        vim.opt_local.colorcolumn = { 80 }
-    end,
-})
-
--- Resize IDE windows after window resize
 autocmd("VimResized", {
-    pattern = "*",
-    callback = SetIdeLayout,
-})
-
--- NvimTree settings
-autocmd("FileType", {
-    pattern = "NvimTree",
     callback = function()
-        vim.opt_local.number = false
-        vim.opt_local.relativenumber = false
-        vim.opt_local.spell = false
+        SetIdeLayout()
     end,
 })
 
-
--- Auto-reload modified files
-vim.opt.autoread = true
-autocmd({ "FocusGained", "BufEnter" }, {
-    pattern = "*",
-    command = "checktime",
-})
-
--- Auto create missing directories
-autocmd("BufWritePre", {
-    pattern = "*",
-    callback = function()
-        local file = vim.fn.expand("%:p")
-        local dir = vim.fn.fnamemodify(file, ":h")
-        if dir ~= "" and not vim.fn.isdir(dir) then
-            vim.fn.mkdir(dir, "p")
-        end
-    end,
-})
-
--- Autocommand groups
-local auto_highlight_group = augroup("AutoHighlight", { clear = true })
-autocmd("CursorMoved", {
-    group = auto_highlight_group,
-    pattern = "*",
-    callback = function()
-        vim.opt.concealcursor = "n"
-    end,
-})
-autocmd("CursorMovedI", {
-    group = auto_highlight_group,
-    pattern = "*",
-    callback = function()
-        vim.opt.concealcursor = ""
-    end,
-})
-
-
--- Set cursorline and window highlighting
-local bg_highlight_group = augroup("BgHighlight", { clear = true })
-
-local function set_winhl(win, active)
-    local normal = active and "ActiveWindow" or "InactiveWindow"
-    local current = vim.wo[win].winhighlight or ""
-    local parts = {}
-    local seen = {}
-    for item in current:gmatch("([^,]+)") do
-        item = vim.trim(item)
-        local group = item:match("^([^:]+):")
-        if group and group ~= "Normal" and group ~= "NormalNC" and not seen[group] then
-            seen[group] = true
-            table.insert(parts, item)
-        end
-    end
-    table.insert(parts, "Normal:" .. normal)
-    table.insert(parts, "NormalNC:InactiveWindow")
-    vim.wo[win].winhighlight = table.concat(parts, ",")
-end
-
--- Define highlight groups for active/inactive windows; tint them purple
--- while the terminal is unfocused
+-- Colors. ActiveWindow/InactiveWindow are applied via 'winhighlight' (options.lua)
+-- and get a dark purple tint while the terminal emulator is unfocused.
 local function set_window_colors(focused)
-    -- Active window: dark purple background
     vim.api.nvim_set_hl(0, "ActiveWindow", { bg = focused and "#000000" or "#1a0d26" })
-    -- Inactive window: same as normal background
     vim.api.nvim_set_hl(0, "InactiveWindow", { bg = focused and "#333333" or "#3d2b4d" })
 end
 
+local function set_highlights()
+    set_window_colors(true)
+    vim.api.nvim_set_hl(0, "MatchParen", { bold = true, underline = true })
+    vim.api.nvim_set_hl(0, "NvimTreeNormal", { link = "ActiveWindow" })
+    vim.api.nvim_set_hl(0, "NvimTreeNormalNC", { link = "InactiveWindow" })
+    vim.api.nvim_set_hl(0, "NvimTreeOpenedHL", { bg = "#4a3b0b" })
+    vim.api.nvim_set_hl(0, "NvimTreeCursorLine", { bg = "#4a3b0b" })
+end
+
+set_highlights()
+autocmd("ColorScheme", { callback = set_highlights })
 autocmd({ "FocusGained", "FocusLost" }, {
-    group = bg_highlight_group,
     callback = function(args)
         set_window_colors(args.event == "FocusGained")
     end,
 })
 
--- Apply highlights when entering/leaving windows
+-- Cursorline only in the active window (nvim-tree keeps it to mark the selection)
 autocmd("WinEnter", {
-    group = bg_highlight_group,
-    pattern = "*",
     callback = function()
-        vim.opt.cursorline = true
-        -- Set active window highlight (darker background)
-        set_winhl(0, true)
+        vim.wo.cursorline = true
     end,
 })
 autocmd("WinLeave", {
-    group = bg_highlight_group,
-    pattern = "*",
     callback = function()
         if vim.bo.filetype ~= "NvimTree" then
-            vim.opt.cursorline = false
+            vim.wo.cursorline = false
         end
-        -- Set inactive window highlight
-        set_winhl(0, false)
     end,
 })
 
--- Initialize highlighting for existing windows on startup
-autocmd("VimEnter", {
-    group = bg_highlight_group,
-    pattern = "*",
+-- Disable the terminal's alternate scroll mode (DECSET 1007) while Neovim runs,
+-- otherwise the scroll wheel is sent as <Up>/<Down> despite mouse="".
+autocmd("UIEnter", {
     callback = function()
-        set_window_colors(true)
-        -- Currently opened file in nvim-tree: dark yellow background
-        vim.api.nvim_set_hl(0, "NvimTreeOpenedHL", { bg = "#4a3b0b" })
-        -- Currently shown file line in nvim-tree: dark yellow background
-        vim.api.nvim_set_hl(0, "NvimTreeCursorLine", { bg = "#4a3b0b" })
-        -- Apply to current window
-        set_winhl(0, true)
+        vim.api.nvim_ui_send("\27[?1007l")
     end,
 })
-
--- Apply highlighting when buffer enters a window
-autocmd("BufWinEnter", {
-    group = bg_highlight_group,
-    pattern = "*",
+autocmd("VimLeavePre", {
     callback = function()
-        vim.schedule(function()
-            local current_win = vim.api.nvim_get_current_win()
-            for _, win in ipairs(vim.api.nvim_list_wins()) do
-                set_winhl(win, win == current_win)
-            end
-        end)
+        vim.api.nvim_ui_send("\27[?1007h")
     end,
 })
 
--- Jump to last edit location
+-- Jump to the last edit position when opening a file
 autocmd("BufReadPost", {
-    pattern = "*",
-    callback = function()
-        local mark = vim.api.nvim_buf_get_mark(0, '"')
-        local lcount = vim.api.nvim_buf_line_count(0)
-        if mark[1] > 0 and mark[1] <= lcount then
+    callback = function(args)
+        local mark = vim.api.nvim_buf_get_mark(args.buf, '"')
+        if mark[1] > 0 and mark[1] <= vim.api.nvim_buf_line_count(args.buf) then
             pcall(vim.api.nvim_win_set_cursor, 0, mark)
         end
     end,
 })
 
+-- Vim sometimes loses track of syntax highlighting (see also the "m" keymap)
+autocmd("BufEnter", { command = "syntax sync fromstart" })
 
--- Save folds for next session (optional, disabled by default)
--- autocmd("BufWritePost", {
---     pattern = "*",
---     callback = function()
---         vim.cmd("mkview")
---     end,
--- })
--- autocmd("BufReadPre", {
---     pattern = "*",
---     callback = function()
---         vim.cmd("silent! loadview")
---     end,
--- })
+-- Reload files changed outside of Neovim (e.g. by git)
+autocmd({ "FocusGained", "BufEnter" }, { command = "checktime" })
 
--- Handle swap files
-autocmd("BufRead", {
-    pattern = "*",
-    callback = function()
-        vim.opt.swapfile = false
-    end,
-})
-
--- Syntax settings
-autocmd("FileType", {
-    pattern = { "gitconfig", "gitattributes", "gitignore" },
-    callback = function()
-        vim.opt_local.tabstop = 4
-        vim.opt_local.expandtab = true
-    end,
-})
-
--- Syntax sync on BufEnter
-autocmd("BufEnter", {
-    pattern = "*",
-    command = "syntax sync fromstart",
-})
-
--- Auto-save on cursor hold
-autocmd("CursorHold", {
-    pattern = "*",
-    command = "silent! wa",
-})
+-- Auto-save
+autocmd("CursorHold", { command = "silent! wa" })
 
 -- When entering a buffer whose file has been deleted on disk, show the next
 -- buffer instead and wipe the stale one. `file_on_disk` tells deleted files
@@ -389,5 +154,3 @@ autocmd("BufEnter", {
         end)
     end,
 })
-
-

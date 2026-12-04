@@ -1,177 +1,75 @@
--- Custom functions
+-- Global helpers, called from keymaps.lua and autocmds.lua (and usable via :lua)
 
-vim.g.ide_mode = vim.g.ide_mode or "none"
+-- IDE splits: nvim-tree on the left, the code window in the middle and
+-- terminal(s) as defined below. Toggled with F3/F4/F5.
+local ide_split = nil
 
-function SetTraditionalIdeLayout()
-    if vim.g.ide_mode ~= "traditional" then
-        return
-    end
-    local termids = {}
-    for i = 1, vim.fn.bufnr("$") do
-        if vim.fn.bufexists(i) == 1 and vim.fn.getbufvar(i, "my_term", 0) == 1 then
-            table.insert(termids, i)
-        end
-    end
-    if #termids > 0 then
-        local termid = termids[1]
-        local winids = vim.fn.win_findbuf(termid)
-        if #winids > 0 then
-            local winid = winids[1]
-            vim.fn.win_execute(winid, "res 15")
-            vim.cmd("redraw!")
-        end
-    end
+local function open_terminal(split_cmd)
+    vim.cmd(split_cmd)
+    vim.cmd.terminal("bash")
 end
 
-local function fix_tree_layout(equalize_cmd)
-    local tree_win
-    for _, win in ipairs(vim.api.nvim_list_wins()) do
-        if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "NvimTree" then
-            tree_win = win
-            break
-        end
-    end
-    if not tree_win then
-        return
-    end
+local ide_splits = {
+    vertical = function()
+        open_terminal("vsplit")
+    end,
+    traditional = function()
+        open_terminal("below 15split")
+    end,
+    agent = function()
+        open_terminal("vsplit")
+        open_terminal("split")
+    end,
+}
 
-    vim.fn.win_execute(
-        tree_win,
-        "setlocal winfixwidth | vertical resize " .. vim.g.nvim_tree_width .. " | " .. equalize_cmd
-    )
-end
-
-function SetVerticalIdeLayout()
-    if vim.g.ide_mode ~= "vertical" then
-        return
-    end
-    fix_tree_layout("horizontal wincmd =")
-end
-
-function SetAgentIdeLayout()
-    if vim.g.ide_mode ~= "agent" then
-        return
-    end
-    fix_tree_layout("wincmd =")
-end
-
+-- Restore the split proportions, e.g. after the terminal emulator was resized
 function SetIdeLayout()
-    if vim.g.ide_mode == "traditional" then
-        SetTraditionalIdeLayout()
-    elseif vim.g.ide_mode == "vertical" then
-        SetVerticalIdeLayout()
-    elseif vim.g.ide_mode == "agent" then
-        SetAgentIdeLayout()
+    if not ide_split then
+        return
     end
-end
-
--- Shared prelude for the Setup* functions. Aborts (returns false) when a
--- terminal buffer already exists, matching the previous per-function guard.
-local function setup_ide_base()
-    vim.opt.titlestring = "nvim | " .. vim.fn.fnamemodify(vim.fn.getcwd(), ":t") .. "/"
-
-    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.bo[buf].buftype == "terminal" then
-            return false
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        local buf = vim.api.nvim_win_get_buf(win)
+        if vim.bo[buf].filetype == "NvimTree" then
+            vim.wo[win].winfixwidth = true
+            vim.api.nvim_win_set_width(win, vim.g.nvim_tree_width)
+        elseif ide_split == "traditional" and vim.bo[buf].buftype == "terminal" then
+            vim.api.nvim_win_set_height(win, 15)
         end
     end
+    if ide_split ~= "traditional" then
+        vim.cmd("wincmd =")
+    end
+end
 
-    local current_buf = vim.api.nvim_get_current_buf()
-    local is_empty = vim.fn.bufname(current_buf) == "" and vim.bo[current_buf].modified == false
-
+local function open_ide(split)
+    vim.opt.titlestring = "nvim | " .. vim.fn.fnamemodify(vim.fn.getcwd(), ":t") .. "/"
     vim.cmd("NvimTreeOpen")
-    vim.cmd("wincmd l")
-
-    local new_buf = vim.api.nvim_win_get_buf(0)
-    if vim.bo[new_buf].filetype == "NvimTree" then
-        vim.cmd("vsplit")
-        vim.cmd("wincmd l")
-    end
-
-    if not is_empty and vim.api.nvim_buf_is_valid(current_buf) then
-        vim.api.nvim_win_set_buf(0, current_buf)
-    end
-    return true
+    vim.cmd("wincmd p")
+    local code_win = vim.api.nvim_get_current_win()
+    ide_splits[split]()
+    vim.api.nvim_set_current_win(code_win)
+    SetIdeLayout()
 end
 
-function SetupIdeTraditional()
-    if not setup_ide_base() then
-        return
-    end
-
-    vim.cmd("below 15sp")
-    vim.cmd("term bash")
-    vim.bo.filetype = "terminal"
-    vim.b.my_term = 1
-
-    vim.cmd("wincmd k")
-end
-
-function SetupIdeVertical()
-    if not setup_ide_base() then
-        return
-    end
-
-    vim.cmd("vsplit")
-    vim.cmd("wincmd l")
-    vim.cmd("term bash")
-    vim.bo.filetype = "terminal"
-    vim.b.my_term = 1
-
-    vim.cmd("wincmd h")
-end
-
-function SetupIdeAgent()
-    if not setup_ide_base() then
-        return
-    end
-
-    vim.cmd("vsplit")
-    vim.cmd("wincmd l")
-    vim.cmd("term bash")
-    vim.bo.filetype = "terminal"
-    vim.b.my_term = 1
-
-    vim.cmd("split")
-    vim.cmd("term bash")
-    vim.bo.filetype = "terminal"
-    vim.b.my_term = 1
-
-    vim.cmd("wincmd h")
-end
-
-function DestroyIde()
+local function close_ide()
     vim.opt.titlestring = "nvim | %f"
     vim.cmd("NvimTreeClose")
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         if vim.bo[buf].buftype == "terminal" then
-            vim.cmd("silent! bdelete! " .. buf)
+            vim.api.nvim_buf_delete(buf, { force = true })
         end
     end
 end
 
-local function toggle_ide(mode, setup)
-    if vim.g.ide_mode ~= "none" then
-        DestroyIde()
+-- Switching from one split to another closes the old one first
+function ToggleIde(split)
+    if ide_split then
+        close_ide()
     end
-    if vim.g.ide_mode == mode then
-        vim.g.ide_mode = "none"
-    else
-        setup()
-        vim.g.ide_mode = mode
+    ide_split = ide_split ~= split and split or nil
+    if ide_split then
+        open_ide(ide_split)
     end
-end
-
-function ToggleIdeTraditional()
-    toggle_ide("traditional", SetupIdeTraditional)
-end
-
-function ToggleIdeVertical()
-    toggle_ide("vertical", SetupIdeVertical)
-end
-
-function ToggleIdeAgent()
-    toggle_ide("agent", SetupIdeAgent)
 end
 
 function ToggleModifiable()
@@ -179,34 +77,15 @@ function ToggleModifiable()
 end
 
 function DeleteCurrentBuffer()
-    local current_buffer = vim.fn.bufnr("")
-    vim.cmd("bnext")
-    vim.cmd("bd " .. current_buffer)
+    local buf = vim.api.nvim_get_current_buf()
+    vim.cmd.bnext()
+    vim.cmd.bdelete(buf)
 end
 
 function CloseHiddenBuffers()
-    local buffers = vim.api.nvim_list_bufs()
-    for _, buffer in ipairs(buffers) do
-        local buf_info = vim.fn.getbufinfo(buffer)[1]
-        if buf_info and buf_info.hidden == 1 then
-            vim.cmd("silent bw " .. buffer)
+    for _, info in ipairs(vim.fn.getbufinfo({ buflisted = 1 })) do
+        if info.hidden == 1 then
+            vim.cmd("silent! bwipeout " .. info.bufnr)
         end
     end
-    vim.cmd("silent redrawtabline")
-end
-
-function TermUp()
-    vim.cmd("leftabove horizontal split term://bash")
-end
-
-function TermDown()
-    vim.cmd("rightbelow horizontal split term://bash")
-end
-
-function TermRight()
-    vim.cmd("rightbelow vertical split term://bash")
-end
-
-function TermLeft()
-    vim.cmd("leftabove vertical split term://bash")
 end

@@ -7,175 +7,180 @@ an application or library — the artifacts are config files that get copied to
 `~/.config/nvim/` on the user's machine and loaded by Neovim at startup.
 
 - **Entry point:** `init.lua` (just a chain of `require(...)` calls)
-- **Plugin manager:** [lazy.nvim](https://github.com/folke/lazy.nvim) (auto-bootstraps on first launch into `vim.fn.stdpath("data") .. "/lazy/lazy.nvim"`)
-- **Required Neovim version:** **>= 0.11** (uses the new `vim.lsp.config` / `vim.lsp.enable` API)
+- **Plugin manager:** [lazy.nvim](https://github.com/folke/lazy.nvim) (auto-bootstraps into `stdpath("data") .. "/lazy/lazy.nvim"`)
+- **Neovim version:** the user runs **0.12.x**; the config requires **>= 0.12**
+  (`vim.lsp.config`/`vim.lsp.enable`, `nvim_ui_send`, nvim-treesitter `main` branch)
 - **Colorscheme:** `onedark.vim`
-- **Status:** Mid-migration from the old vimscript config (`main` branch) to a Lua rewrite (`lua-rewrite` branch). Active work happens on `lua-rewrite`.
 
-The user's stated goals for this rewrite are:
+The user's goals for this config:
 
-1. **Concise** — cut extra features that have slipped in over the years.
-2. **Idiomatic** — prefer simple solutions over highly optimized workarounds.
-3. **Readable / extendable / maintainable** — the user wants to be able to make small changes themselves.
-4. **Feature-complete** — Neovim should behave the same as (or better than) the old vimscript config.
+1. **Concise** — no features beyond what the user asked for.
+2. **Idiomatic** — prefer Neovim/plugin defaults and simple solutions over clever workarounds.
+3. **Readable / extendable / maintainable** — the user wants to make small changes themselves.
+4. **Feature-complete** — behaves the same as (or better than) the old vimscript config.
 
-Keep these goals in mind when proposing changes. Prefer removing complexity over adding it.
+Prefer removing complexity over adding it. If there is no simple solution, say
+so and let the user decide.
 
 ## Repository Layout
 
 ```
 .
-├── init.lua              # Entry point: `require`s the modules below in order
-├── install.sh            # Installs the config to ~/.config/nvim/ via curl
+├── init.lua              # requires the modules below in order
+├── install.sh            # end-user installer (downloads from GitHub `main`)
 ├── lua/
-│   ├── options.lua       # vim.opt.* settings (indent, ui, search, clipboard…)
-│   ├── functions.lua     # Global helper functions (ToggleIde, DeleteCurrentBuffer…)
-│   ├── keymaps.lua       # All `vim.keymap.set(...)` calls; exports a small M
-│   ├── plugins.lua       # lazy.nvim spec list; reads keymaps via `require("keymaps")`
-│   ├── lsp.lua           # `vim.lsp.config` / `vim.lsp.enable` for ts_ls, svelte,
-│   │                     #   metals, rust_analyzer, pyright, gopls
-│   ├── autocmds.lua      # Filetype indent, tabline filtering, window highlight…
-│   └── todo_sync.lua     # Auto git pull/commit/push for the user's todo repo
-│                         #   (currently disabled — see VimEnter autocmd at the bottom)
-├── prompts/              # Historical prompts the user gave previous AI agents.
-│                         #   Useful context but NOT requirements.
-├── README.md             # Human-facing docs (installation, requirements)
+│   ├── options.lua       # vim.opt / vim.g settings
+│   ├── functions.lua     # Global helpers: ToggleIde(split), SetIdeLayout(),
+│   │                     #   DeleteCurrentBuffer(), CloseHiddenBuffers(), ToggleModifiable()
+│   ├── keymaps.lua       # All keymaps; returns M with plugin keymaps for plugins.lua
+│   ├── plugins.lua       # lazy.nvim spec list
+│   ├── lsp.lua           # Diagnostics config + vim.lsp.config overrides + vim.lsp.enable
+│   ├── autocmds.lua      # Filetypes/indent, colors, auto-save, buffer cleanup…
+│   └── todo_sync.lua     # Git sync for the user's todo repo (dormant, see Gotchas)
+├── prompts/notes.md      # Prompts the user gave previous AI agents. Context, not requirements.
+├── README.md             # User-facing docs: install, requirements, key bindings
 └── LICENSE               # MIT
 ```
 
-The load order in `init.lua` matters: `options` → `functions` → `keymaps` →
-`plugins` → `lsp` → `autocmds` → `todo_sync`. `plugins.lua` depends on
-`keymaps.lua` exporting `M.cmp_mapping`, `M.expand_region`, and
-`M.nvim_tree_on_attach`, so don't reorder these without thought.
+Load order: `options` → `functions` → `keymaps` → `plugins` → `lsp` →
+`autocmds` → `todo_sync`. `keymaps.lua` passes the global functions from
+`functions.lua` directly to `vim.keymap.set`, and `plugins.lua` consumes
+`M.cmp_mapping`, `M.expand_region` and `M.nvim_tree_on_attach` from
+`keymaps.lua`. `autocmds.lua` runs after the colorscheme is applied, so it
+calls `set_highlights()` once directly and again on every `ColorScheme`.
 
 ## Setup Commands
 
-There is no package manager and no build step. To work on the config locally:
+There is no build step. To test local changes without touching your own config,
+use a sandbox with separate XDG directories:
 
-- **Clone:** `git clone <repo> && cd vim_config`
-- **Test against a live Neovim:** copy or symlink the files into `~/.config/nvim/`. Two options:
-  - One-shot copy (matches what `install.sh` does, but local):
-    ```bash
-    mkdir -p ~/.config/nvim
-    cp -r init.lua lua ~/.config/nvim/
-    ```
-  - Symlink for fast iteration (recommended while developing):
-    ```bash
-    mv ~/.config/nvim ~/.config/nvim.backup   # only if you have an existing config
-    ln -s "$PWD" ~/.config/nvim
-    ```
-- **First launch:** start `nvim` once. lazy.nvim will clone itself, then install
-  every plugin in `lua/plugins.lua`. Wait for it to finish before judging behavior.
+```bash
+mkdir -p /tmp/nv/config && ln -sfn "$PWD" /tmp/nv/config/nvim
+export XDG_CONFIG_HOME=/tmp/nv/config XDG_DATA_HOME=/tmp/nv/data \
+       XDG_STATE_HOME=/tmp/nv/state XDG_CACHE_HOME=/tmp/nv/cache
+nvim --headless "+Lazy! sync" +qa   # install plugins
+```
 
-`install.sh` is the **end-user** installer — it downloads files from
-`raw.githubusercontent.com/.../main/...`. **Do not run it to test local
-changes**: it pulls the `main` branch from GitHub and overwrites whatever you
-have in `~/.config/nvim/`.
+Tree-sitter parsers are built asynchronously on startup by
+`require("nvim-treesitter").install({...})` and need the `tree-sitter` CLI
+(>= 0.26.1) plus a C compiler. In a headless script, wait for them with
+`require("nvim-treesitter").install({...}):wait(300000)`.
 
-## Development Workflow
-
-- **Iteration loop:** edit a `.lua` file in this repo → restart `nvim` (or
-  `:source %` for cheap reloads of the file you just edited) → observe.
-- **Inspect plugin state:** `:Lazy` (status), `:Lazy sync` (update/install).
-- **Run a sanity check:** `:checkhealth` inside Neovim. Do this after touching
-  `plugins.lua` or `lsp.lua`.
-- **External requirements** the config assumes are on `$PATH`:
-  - `git`, `node`, `ripgrep` (`rg`) — required
-  - `fd` — optional, speeds up Telescope file finding
-  - `prettier`, `black`, `rustfmt`, `scalafmt`, `terraform fmt` — only needed when
-    the matching filetype is opened (used by `conform.nvim`)
-  - LSP servers: `typescript-language-server` (ts_ls), `svelte-language-server`,
-    `metals`, `rust-analyzer`, `pyright`, `gopls` — install per project as needed
-- **Leader key is `,`** (set at the top of `lua/keymaps.lua`). Don't change it
-  without an explicit request — many keymaps would silently break.
-- **F4** toggles "IDE mode" (nvim-tree on the left + bash terminal at the bottom).
-  See `SetupIde` / `DestroyIde` / `ToggleIde` in `lua/functions.lua`.
+**Do not run `install.sh` to test local changes**: it downloads `main` from
+GitHub and overwrites `~/.config/nvim/`.
 
 ## Testing Instructions
 
-There is **no test suite**. Verification is manual. After any change:
+There is no test suite. Verify with headless Neovim in the sandbox above:
 
-1. Launch `nvim` from a project directory and confirm it starts with no errors
-   (check `:messages` if anything looks off).
-2. Run `:checkhealth` and skim the report for new failures.
-3. If you touched a plugin, exercise it (`<leader>ff` for Telescope,
-   `<leader>e` to toggle nvim-tree, `K` for hover, etc.).
-4. If you touched `lsp.lua`, open a file of the relevant filetype in a real
-   project and confirm the LSP attaches: `:LspInfo` should list the server.
-5. For automated startup smoke-checking you can run:
-   ```bash
-   nvim --headless "+lua print('ok')" +qa
-   ```
-   It should exit 0 with no Lua errors printed to stderr.
-
-When changing keymaps, grep the whole repo (`keymaps.lua` is not the only
-source — `plugins.lua` defines `<Plug>(expand_region_*)` mappings, and
-`lsp.lua` does not currently set keymaps but `keymaps.lua` does at the bottom).
+1. Startup is clean: `nvim --headless "+lua print('ok')" +qa` prints only `ok`.
+2. `:checkhealth` has no new errors. `vim.deprecated` must report
+   "No deprecated functions detected".
+3. Exercise what you touched from a Lua script run via
+   `nvim --headless -c "luafile test.lua" somefile`. Use `vim.defer_fn` to let
+   plugins load, `vim.api.nvim_feedkeys(vim.keycode("<F4>"), "x", false)` to
+   press keys, and write results to a file before `:qa!`. Useful probes:
+   - **Tabline:** inspect `vim.o.tabline` (lualine writes the rendered string;
+     the active buffer uses `lualine_a_buffers_active`).
+   - **Statusline:** `vim.api.nvim_eval_statusline(vim.o.statusline, {}).str`
+   - **Layout:** window sizes from `nvim_tabpage_list_wins(0)` after toggling
+     F3/F4/F5 and after changing `vim.o.columns`/`vim.o.lines` +
+     `doautocmd VimResized`.
+   - **Treesitter:** `vim.treesitter.highlighter.active[bufnr] ~= nil`
+4. Things that need a real terminal (`UIEnter`, focus events, escape sequences)
+   can be checked by running `nvim` in a pty (e.g. Python's `pty.fork()`) and
+   inspecting the bytes it writes.
+5. Missing language servers print a "Spawning language server … failed" error
+   when a matching file is opened. That is expected in a sandbox.
 
 ## Code Style
 
 - **Lua, 4-space indent, double-quoted strings.** Match the surrounding file.
-- **Per-filetype overrides** live in `autocmds.lua` (e.g. JS/TS/JSON/Lua/YAML
-  use 2 spaces; Python/Rust/Go use 4). If you add new filetypes, add them
-  there, don't sprinkle modeline-style hacks elsewhere.
-- **Plugin specs** go in `lua/plugins.lua` inside the single `require("lazy").setup({...})`
-  call. Use lazy-loading triggers (`event`, `cmd`, `ft`, `keys`) when reasonable —
-  the existing entries are good templates.
-- **Keymaps** belong in `lua/keymaps.lua`. Use `vim.keymap.set` (not the
-  legacy `vim.api.nvim_set_keymap`) and always pass a `desc = "..."` for
-  discoverability. Buffer-local plugin keymaps (e.g. nvim-tree's
-  `on_attach`) are returned from `M` in `keymaps.lua` and consumed in
-  `plugins.lua`.
-- **LSP servers**: declare each server with `vim.lsp.config[name] = { ... }`
-  followed by `vim.lsp.enable(name)`. Don't reintroduce
-  `require("lspconfig").<server>.setup{}` — that style was deliberately removed.
-- **Comments:** keep them sparse and only where intent is non-obvious (e.g. the
-  block at the bottom of `autocmds.lua` explaining the deleted-file buffer
-  cleanup). Don't add comments that just restate the code.
-- **Globals:** functions defined in `functions.lua` are intentionally global
-  (`function ToggleIde()` not `local M.toggle_ide`) because they're invoked
-  from `:lua ToggleIde()<CR>` in keymaps. Keep this pattern when adding
-  similar utilities.
+- **Don't restate defaults.** Before adding an option, plugin setting or keymap,
+  check that it isn't already Neovim's or the plugin's default (see
+  `:h lsp-defaults`, `:h diagnostic-defaults`, `:h default-mappings`).
+- **Filetypes:** detection overrides go in `vim.filetype.add` and indentation
+  overrides in the `FileType` autocmd at the top of `autocmds.lua`. Neovim's
+  ftplugins already handle Python, Rust (4 spaces) and Go (tabs); only add
+  entries that differ from them.
+- **Plugin specs** go in the single `require("lazy").setup({...})` call in
+  `plugins.lua`. Use lazy-loading triggers (`event`, `cmd`, `ft`, `keys`) when
+  they work, but nvim-treesitter must not be lazy-loaded. nvim-tree and lualine
+  load at startup.
+- **nvim-treesitter is on its `main` branch.** The old `master`-style options
+  (`ensure_installed`, `highlight = { enable = true }`, `indent`) do nothing
+  there. Parsers are installed with `require("nvim-treesitter").install()`, and
+  highlighting is started by a `FileType` autocmd calling `vim.treesitter.start()`.
+- **Keymaps** belong in `keymaps.lua` and use `vim.keymap.set` with a
+  `desc`. Pass functions directly instead of `":lua Foo()<CR>"` strings.
+  - Use mode `"x"` (visual), not `"v"`. `"v"` also maps select mode, which
+    breaks typing over snippet placeholders.
+  - `<leader>c`, `<leader>d`, `<leader>x` (and `C`, `D`) are clipboard
+    operators, and `<leader>t` opens a terminal. Never add mappings that
+    start with these prefixes; they would shadow the operator or add a
+    timeout delay.
+  - LSP uses Neovim's default keymaps (`grr`, `gra`, `grn`, `gri`, `K`,
+    `[d`, `]d`, `<C-w>d`…). Don't map plain `gr`, which shadows them.
+- **LSP servers:** nvim-lspconfig only provides the server definitions.
+  Call `vim.lsp.config("name", {...})` only when overriding something, and add
+  the server to the single `vim.lsp.enable({...})` list. Don't reintroduce
+  `require("lspconfig").<server>.setup{}`.
+- **Colors:** custom highlight groups are set in `set_highlights()` in
+  `autocmds.lua`, which re-runs on `ColorScheme`. Highlights set anywhere else
+  are overwritten when the colorscheme loads.
+- **Comments:** sparse, only where intent is non-obvious. Don't restate code.
+- **Globals:** helpers in `functions.lua` are intentionally global so the user
+  can call them via `:lua`. Keep this pattern for similar utilities, and keep
+  internal state (`ide_split`) local.
 
 ## Branches
 
-- **`main`** — legacy vimscript config. Treat as archive. **Do not commit Lua
-  changes here** unless explicitly asked.
-- **`lua-rewrite`** — current default working branch for all new work.
-- Feature branches off `lua-rewrite` are fine; merges back into `lua-rewrite`
-  should be reviewed by the user.
+- **`main`** is the working branch. The Lua rewrite was merged into it.
+- **`lua-rewrite`** is stale (behind `main`). Don't use it.
+- Feature branches off `main` are fine; merges should be reviewed by the user.
 
 ## Commit & PR Guidelines
 
 Match the existing log style:
 
-- **Imperative, lowercase, short.** Examples from history:
-  - `optimize autocmds`
-  - `move keymaps to keymaps file`
-  - `add buffer clean up autocmd`
-  - `prevent terminal and nvim-tree to appear in the tabline`
+- **Imperative, lowercase, short**, e.g. `optimize autocmds`,
+  `add buffer clean up autocmd`, `fix f3 resize bug`.
 - One focused change per commit when practical.
-- No conventional-commits prefixes (`feat:`, `fix:`, etc.) — they're not used here.
+- No conventional-commits prefixes (`feat:`, `fix:`, …).
 - **Do not push** unless the user asks.
-- When opening a PR, target `lua-rewrite`, not `main`.
 
 ## Gotchas
 
 - **`todo_sync.lua` is dormant.** The `VimEnter` autocmd that activates it is
   commented out at the bottom of the file. If a change to that file is
-  requested, also re-enable that autocmd; otherwise leave it alone.
-- **Auto-save is on.** A `CursorHold` autocmd in `autocmds.lua` runs `silent! wa`
-  every `updatetime` (200ms). Code that performs side-effects on save (e.g.
-  `BufWritePre` formatters) will fire frequently — be mindful when adding
-  more `BufWritePre` autocmds.
-- **Tabline filtering:** the lualine `tabline` config in `plugins.lua` and the
-  `TermOpen`/`BufEnter` autocmd in `autocmds.lua` jointly hide terminals and
-  NvimTree from the tabline. Both pieces are needed; changing only one will
-  reintroduce ghost tabs (this was a real bug in the project's history — see
-  `prompts/2025-02-27.md`).
-- **Clipboard is unified with the system clipboard** via
-  `vim.opt.clipboard = "unnamedplus"`. The `<leader>c` / `<leader>x` /
-  `<leader>d` family explicitly targets `"+` for cases where the user wants
-  to bypass the default register's behavior — keep them.
-- **`init.vim` no longer exists.** The README's "Migration from init.vim"
-  section refers to user migration, not files in this repo. Don't recreate it.
+  requested, also re-enable that autocmd; otherwise leave it alone. It has
+  not been ported/tested properly (e.g. `timer_start` is given the name of a
+  Lua global, which Vimscript can't call).
+- **Auto-save is on.** A `CursorHold` autocmd runs `silent! wa` after
+  `updatetime` (200ms) idle in normal mode, which also triggers conform's
+  format-on-save. Anything hooked to `BufWritePre`/`BufWritePost` runs often.
+- **Tabline (no ghost tabs):** terminals and nvim-tree must not appear in the
+  lualine buffer tabline. Two pieces work together. (1) The `TermOpen`
+  autocmd in `autocmds.lua` unlists terminal buffers (nvim-tree buffers are
+  unlisted by the plugin). (2) lualine always marks the *current* buffer as
+  active and appends a "ghost" tab when the current buffer is unlisted, so
+  `plugins.lua` overrides `Buffer.is_current` to report the last-left file
+  buffer instead. That buffer is tracked on `BufLeave`, not `BufEnter`,
+  because `:terminal` buffers are still listed when `BufEnter` fires. lualine's
+  `disabled_filetypes.tabline` and buffer `filter` options do **not** affect
+  this; previous attempts with them failed (see `prompts/notes.md`).
+- **Window colors** come from `winhighlight = "Normal:ActiveWindow,NormalNC:InactiveWindow"`
+  (set globally in `options.lua`). nvim-tree uses its own `winhighlight`, so
+  `NvimTreeNormal`/`NvimTreeNormalNC` are linked to the same groups. The
+  colors switch to a purple tint on `FocusLost`.
+- **Mouse:** `mouse = ""` plus DECSET 1007 (alternate scroll) disabled via
+  `nvim_ui_send` on `UIEnter`, re-enabled on `VimLeavePre`. Without the latter,
+  the scroll wheel keeps sending arrow keys to the terminal.
+- **Clipboard** is unified with the system clipboard (`clipboard = "unnamedplus"`).
+  Plain `x/c/C/d/D` use the black-hole register; the `<leader>` variants cut
+  into `"+`. Keep both.
+- **IDE splits** (F3 vertical, F4 traditional, F5 agent) are defined in the
+  `ide_splits` table in `functions.lua`. Closing or switching a split deletes
+  **all** terminal buffers. `SetIdeLayout()` restores proportions on
+  `VimResized`.
+- **`init.vim` no longer exists.** Don't recreate it.

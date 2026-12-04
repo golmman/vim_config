@@ -1,62 +1,70 @@
--- Modern Neovim configuration with lazy.nvim
-
 local keys = require("keymaps")
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not vim.loop.fs_stat(lazypath) then
+if not vim.uv.fs_stat(lazypath) then
     vim.fn.system({
-        "git",
-        "clone",
-        "--filter=blob:none",
-        "https://github.com/folke/lazy.nvim.git",
-        "--branch=stable",
-        lazypath,
+        "git", "clone", "--filter=blob:none", "--branch=stable",
+        "https://github.com/folke/lazy.nvim.git", lazypath,
     })
 end
 vim.opt.rtp:prepend(lazypath)
 
 require("lazy").setup({
-    -- Essential plugins
     {
-        "nvim-lua/plenary.nvim",
-        lazy = true,
-    },
-
-    -- LSP Configuration (kept for server definitions, but using vim.lsp.config API)
-    {
-        "neovim/nvim-lspconfig",
-        event = { "BufReadPre", "BufNewFile" },
+        "joshdick/onedark.vim",
+        priority = 1000,
         config = function()
-            -- vim.lsp.config and vim.lsp.enable are used instead of lspconfig
-            -- This plugin is kept for server definitions only
+            vim.cmd.colorscheme("onedark")
         end,
     },
 
-    -- Fuzzy finder with better UI
+    -- Server definitions for vim.lsp.enable() in lsp.lua
+    "neovim/nvim-lspconfig",
+
+    {
+        "nvim-treesitter/nvim-treesitter",
+        lazy = false,
+        build = ":TSUpdate",
+        config = function()
+            -- Parsers for c, lua, markdown, query, vim and vimdoc ship with Neovim
+            require("nvim-treesitter").install({
+                "bash", "css", "dockerfile", "go", "graphql", "hcl", "html", "hurl",
+                "javascript", "json", "python", "rust", "scala", "svelte", "terraform",
+                "toml", "tsx", "typescript", "yaml",
+            })
+            -- Highlight every filetype that has a parser, except for large files
+            vim.api.nvim_create_autocmd("FileType", {
+                callback = function(args)
+                    local stat = vim.uv.fs_stat(vim.api.nvim_buf_get_name(args.buf))
+                    if not (stat and stat.size > 100 * 1024) then
+                        pcall(vim.treesitter.start, args.buf)
+                    end
+                end,
+            })
+        end,
+    },
+
     {
         "nvim-telescope/telescope.nvim",
+        cmd = "Telescope",
         dependencies = {
             "nvim-lua/plenary.nvim",
             { "nvim-telescope/telescope-fzf-native.nvim", build = "make" },
         },
-        cmd = "Telescope",
         config = function()
-            local telescope = require("telescope")
-            telescope.setup({
+            require("telescope").setup({
                 defaults = {
                     sorting_strategy = "ascending",
                     path_display = { shorten = { len = 1 } },
                 },
             })
-            telescope.load_extension("fzf")
+            require("telescope").load_extension("fzf")
         end,
     },
 
-    -- Completion engine
     {
         "hrsh7th/nvim-cmp",
-        version = "v2.x",
-        event = "InsertEnter",
+        event = { "InsertEnter", "CmdlineEnter" },
         dependencies = {
             "hrsh7th/cmp-nvim-lsp",
             "hrsh7th/cmp-buffer",
@@ -65,134 +73,35 @@ require("lazy").setup({
         },
         config = function()
             local cmp = require("cmp")
-            local buffer_source = {
-                name = "buffer",
-                option = {
-                    keyword_pattern = [[\k\+]],
-                },
-            }
+            -- \k matches umlauts too, the default pattern does not
+            local buffer_source = { name = "buffer", option = { keyword_pattern = [[\k\+]] } }
 
             cmp.setup({
                 mapping = keys.cmp_mapping(cmp),
-                sources = {
-                    { name = "nvim_lsp" },
-                    buffer_source,
-                    { name = "path" },
-                },
+                sources = { { name = "nvim_lsp" }, buffer_source, { name = "path" } },
             })
-
             cmp.setup.cmdline({ "/", "?" }, {
                 mapping = cmp.mapping.preset.cmdline(),
-                sources = {
-                    buffer_source,
-                },
+                sources = { buffer_source },
             })
-
             cmp.setup.cmdline(":", {
                 mapping = cmp.mapping.preset.cmdline(),
-                sources = {
-                    { name = "path" },
-                    { name = "cmdline" },
-                },
+                sources = { { name = "path" }, { name = "cmdline" } },
             })
         end,
     },
 
-    -- Syntax highlighting
-    {
-        "nvim-treesitter/nvim-treesitter",
-        build = ":TSUpdate",
-        event = { "BufReadPost", "BufNewFile" },
-        main = "nvim-treesitter",
-        opts = {
-            ensure_installed = {
-                "c",
-                "lua",
-                "vim",
-                "vimdoc",
-                "query",
-                "markdown",
-                "markdown_inline",
-                "html",
-                "css",
-                "javascript",
-                "typescript",
-                "rust",
-                "svelte",
-                "bash",
-                "dockerfile",
-                "graphql",
-                "hurl",
-                "json",
-            },
-            sync_install = false,
-            auto_install = true,
-            highlight = {
-                enable = true,
-                disable = function(lang, buf)
-                    local max_filesize = 100 * 1024 -- 100 KB
-                    local ok, stats = pcall(vim.uv.fs_stat, vim.api.nvim_buf_get_name(buf))
-                    if ok and stats and stats.size > max_filesize then
-                        return true
-                    end
-                end,
-                additional_vim_regex_highlighting = false,
-            },
-            indent = {
-                enable = true,
-            },
-        },
-    },
-
-    -- File explorer (nvim-tree - modern NERDTree replacement)
     {
         "nvim-tree/nvim-tree.lua",
         version = "*",
         lazy = false,
-        dependencies = {
-            "nvim-tree/nvim-web-devicons",
-        },
         config = function()
             local api = require("nvim-tree.api")
 
-            local function natural_cmp(a, b)
-                local a_name, b_name = a.name:lower(), b.name:lower()
-                if a_name == b_name then
-                    return false
-                end
-                local i, j = 1, 1
-                local len_a, len_b = #a_name, #b_name
-                while i <= len_a and j <= len_b do
-                    local a_char = a_name:sub(i, i)
-                    local b_char = b_name:sub(j, j)
-                    if a_char:match("%d") and b_char:match("%d") then
-                        local a_num = a_name:match("^%d+", i)
-                        local b_num = b_name:match("^%d+", j)
-                        local a_n, b_n = tonumber(a_num), tonumber(b_num)
-                        if a_n ~= b_n then
-                            return a_n < b_n
-                        end
-                        i = i + #a_num
-                        j = j + #b_num
-                    else
-                        if a_char ~= b_char then
-                            return a_char < b_char
-                        end
-                        i = i + 1
-                        j = j + 1
-                    end
-                end
-                return len_a < len_b
-            end
-
-            local function sort_nodes(nodes)
-                table.sort(nodes, function(a, b)
-                    local a_dir = a.type == "directory" and 0 or 1
-                    local b_dir = b.type == "directory" and 0 or 1
-                    if a_dir ~= b_dir then
-                        return a_dir < b_dir
-                    end
-                    return natural_cmp(a, b)
+            -- Natural sort ("file2" before "file10"), directories first
+            local function natural_key(name)
+                return name:lower():gsub("%d+", function(digits)
+                    return ("0"):rep(20 - #digits) .. digits
                 end)
             end
 
@@ -201,218 +110,137 @@ require("lazy").setup({
                     keys.nvim_tree_on_attach(api, bufnr)
                 end,
                 sort = {
-                    sorter = sort_nodes,
+                    sorter = function(nodes)
+                        table.sort(nodes, function(a, b)
+                            if (a.type == "directory") ~= (b.type == "directory") then
+                                return a.type == "directory"
+                            end
+                            return natural_key(a.name) < natural_key(b.name)
+                        end)
+                    end,
                 },
-                view = {
-                    width = vim.g.nvim_tree_width,
-                    cursorline = true,
-                },
+                view = { width = vim.g.nvim_tree_width },
                 renderer = {
                     group_empty = true,
                     add_trailing = true,
                     highlight_opened_files = "all",
-                    icons = {
-                        show = {
-                            file = false,
-                            folder = false,
-                            folder_arrow = false,
-                            git = false,
-                        },
-                    },
-                },
-                filters = {
-                    dotfiles = false,
+                    icons = { show = { file = false, folder = false, folder_arrow = false, git = false } },
                 },
                 actions = {
                     open_file = {
-                        quit_on_open = false,
                         resize_window = false,
-                        window_picker = {
-                            enable = false,
-                        },
+                        window_picker = { enable = false },
                     },
                 },
-                hijack_directories = {
-                    enable = false,
-                },
-                update_focused_file = {
-                    enable = true,
-                    update_root = false,
-                },
-                git = {
-                    enable = true,
-                    ignore = false,
-                },
+                hijack_directories = { enable = false },
+                update_focused_file = { enable = true },
+                git = { ignore = false },
             })
         end,
     },
 
-    -- Expand region (text objects)
     {
         "terryma/vim-expand-region",
         keys = keys.expand_region,
         init = function()
+            -- 1 = expand recursively; "iw" is 0 because it would also select braces
             vim.g.expand_region_text_objects = {
                 iw = 0,
-                ["i'"] = 1,
-                ['i"'] = 1,
-                ["i`"] = 1,
-                ["i>"] = 1,
-                ["i]"] = 1,
-                ["i}"] = 1,
-                ["i)"] = 1,
-                it = 1,
-                ["a'"] = 1,
-                ['a"'] = 1,
-                ["a`"] = 1,
-                ["a>"] = 1,
-                ["a]"] = 1,
-                ["a}"] = 1,
-                ["a)"] = 1,
-                at = 1,
+                ["i'"] = 1, ['i"'] = 1, ["i`"] = 1, ["i>"] = 1, ["i]"] = 1, ["i}"] = 1, ["i)"] = 1, it = 1,
+                ["a'"] = 1, ['a"'] = 1, ["a`"] = 1, ["a>"] = 1, ["a]"] = 1, ["a}"] = 1, ["a)"] = 1, at = 1,
             }
         end,
     },
 
-    -- Formatter
     {
         "stevearc/conform.nvim",
-        event = { "BufWritePre" },
-        config = function()
-            local conform = require("conform")
-
-            conform.setup({
-                format_on_save = {
-                    lsp_fallback = true,
-                    async = false,
-                    timeout_ms = 500,
-                },
-                formatters_by_ft = {
-                    css = { "prettier" },
-                    html = { "prettier" },
-                    javascript = { "prettier" },
-                    json = { "prettier" },
-                    markdown = { "prettier" },
-                    python = { "black" },
-                    rust = { "rustfmt" },
-                    scala = { "scalafmt" },
-                    svelte = { "prettier" },
-                    terraform = { "terraform_fmt" },
-                    typescript = { "prettier" },
-                    yaml = { "prettier" },
-                },
-            })
-        end,
+        event = "BufWritePre",
+        cmd = "ConformInfo",
+        opts = {
+            format_on_save = { lsp_format = "fallback" },
+            formatters_by_ft = {
+                css = { "prettier" },
+                html = { "prettier" },
+                javascript = { "prettier" },
+                json = { "prettier" },
+                markdown = { "prettier" },
+                python = { "black" },
+                rust = { "rustfmt" },
+                scala = { "scalafmt" },
+                svelte = { "prettier" },
+                terraform = { "terraform_fmt" },
+                typescript = { "prettier" },
+                yaml = { "prettier" },
+            },
+        },
     },
 
-    -- Status line
     {
         "nvim-lualine/lualine.nvim",
-        dependencies = { "nvim-tree/nvim-web-devicons" },
-        event = { "BufReadPost", "BufNewFile" },
         config = function()
-            local lualine = require("lualine")
+            -- lualine always highlights the current buffer in the tabline and
+            -- appends a "ghost" tab if it is unlisted (terminal, nvim-tree).
+            -- Highlight the last focused file buffer instead.
+            local last_file_buf = vim.api.nvim_get_current_buf()
+            vim.api.nvim_create_autocmd("BufLeave", {
+                callback = function(args)
+                    if vim.bo[args.buf].buflisted then
+                        last_file_buf = args.buf
+                    end
+                end,
+            })
+            require("lualine.components.buffers.buffer").is_current = function(self)
+                local current = vim.api.nvim_get_current_buf()
+                return self.bufnr == (vim.bo[current].buflisted and current or last_file_buf)
+            end
 
-            lualine.setup({
+            -- Prefix the parent directory when two buffers share a file name
+            local function disambiguate(name, context)
+                local count = 0
+                for _, info in ipairs(vim.fn.getbufinfo({ buflisted = 1 })) do
+                    if vim.fn.fnamemodify(info.name, ":t") == name then
+                        count = count + 1
+                    end
+                end
+                local parent = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(context.bufnr), ":h:t")
+                if count < 2 or parent == "" or parent == "." then
+                    return name
+                end
+                return parent .. "/" .. name
+            end
+
+            require("lualine").setup({
                 options = {
                     icons_enabled = false,
                     theme = "onedark",
-                    component_separators = { left = "", right = "" },
-                    section_separators = { left = "", right = "" },
-                    disabled_filetypes = {
-                        statusline = { "NvimTree" },
-                        tabline = { "NvimTree", "terminal" },
-                    },
-                    always_divide_middle = true,
+                    component_separators = "",
+                    section_separators = "",
                     globalstatus = true,
+                    ignore_focus = { "NvimTree" },
                 },
                 sections = {
-                    lualine_a = { "mode" },
-                    lualine_b = { "branch", "diff", "diagnostics" },
                     lualine_c = { { "filename", path = 1 } },
-                    lualine_x = { "encoding", "fileformat", "filetype" },
-                    lualine_y = { "progress" },
-                    lualine_z = { "location" },
-                },
-                inactive_sections = {
-                    lualine_a = {},
-                    lualine_b = {},
-                    lualine_c = { { "filename", path = 1 } },
-                    lualine_x = { "location" },
-                    lualine_y = {},
-                    lualine_z = {},
                 },
                 tabline = {
                     lualine_a = { {
                         "buffers",
-                        show_filename_only = true,
-                        fmt = function(name, context)
-                            local bufs = vim.fn.getbufinfo({ buflisted = 1 })
-                            local count = 0
-                            for _, b in ipairs(bufs) do
-                                if vim.fn.fnamemodify(b.name, ":t") == name then
-                                    count = count + 1
-                                end
-                            end
-                            if count < 2 then return name end
-                            local path = vim.api.nvim_buf_get_name(context.bufnr)
-                            local parent = vim.fn.fnamemodify(path, ":h:t")
-                            if parent == "" or parent == "." then return name end
-                            return parent .. "/" .. name
-                        end,
-                        hide_filename_extension = false,
-                        show_modified_status = true,
                         mode = 2,
-                        max_length = vim.o.columns,
-                        filetype_names = {
-                            NvimTree = "",
-                            terminal = "",
-                        },
+                        max_length = function() return vim.o.columns end,
+                        fmt = disambiguate,
                         buffers_color = {
                             active = "lualine_b_normal",
                             inactive = "lualine_b_inactive",
                         },
-                        symbols = {
-                            modified = " +",
-                            alternate_file = "",
-                            directory = "",
-                        },
-                        filter = function(buffer)
-                            local buftype = vim.bo[buffer].buftype
-                            local filetype = vim.bo[buffer].filetype
-                            return buftype ~= "terminal" and filetype ~= "NvimTree"
-                        end,
+                        symbols = { modified = " +", alternate_file = "", directory = "" },
                     } },
-                    lualine_b = {},
-                    lualine_c = {},
-                    lualine_x = {},
-                    lualine_y = {},
                     lualine_z = { "tabs" },
                 },
-                extensions = { "nvim-tree" },
             })
         end,
     },
 
-    -- Colors
-    {
-        "joshdick/onedark.vim",
-        priority = 1000,
-        config = function()
-            vim.cmd("colorscheme onedark")
-        end,
-    },
-
-    -- Hurl
-    {
-        "golmman/hurl_vim",
-        ft = "hurl",
-    },
+    { "golmman/hurl_vim", ft = "hurl" },
 }, {
-    change_detection = {
-        notify = false,
-    },
-    install = {
-        colorscheme = { "onedark" },
-    },
+    change_detection = { notify = false },
+    install = { colorscheme = { "onedark" } },
 })
